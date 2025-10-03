@@ -1,12 +1,13 @@
 import os
 import datetime
-from typing import Dict, Any
+from typing import Dict, Any, Optional
 import requests # For specific exception types like requests.exceptions.RequestException
 
 from webnovel_archiver.utils.logger import get_logger # Import logger
 from .fetchers.royalroad_fetcher import RoyalRoadFetcher
 # Assuming StoryMetadata and ChapterInfo will be used from base_fetcher if needed directly
 # from .fetchers.base_fetcher import StoryMetadata, ChapterInfo
+from .builders.epub_generator import EPUBGenerator
 from .storage.progress_manager import (
     generate_story_id,
     load_progress,
@@ -23,7 +24,13 @@ PROCESSED_CONTENT_DIR = "processed_content"
 # Initialize logger for this module
 logger = get_logger(__name__)
 
-def archive_story(story_url: str, workspace_root: str = DEFAULT_WORKSPACE_ROOT) -> None:
+def archive_story(
+    story_url: str,
+    workspace_root: str = DEFAULT_WORKSPACE_ROOT,
+    *,
+    chapters_per_volume: Optional[int] = None,
+    ebook_title: Optional[str] = None,
+) -> None:
     """
     Orchestrates the archiving process for a given story URL.
     Handles fetching, cleaning, saving, and progress management.
@@ -178,6 +185,26 @@ def archive_story(story_url: str, workspace_root: str = DEFAULT_WORKSPACE_ROOT) 
     # it will be removed from the list. More sophisticated merging would be needed for true incrementals
     # where you only add new or update existing.
     progress_data["downloaded_chapters"] = current_run_processed_chapters
+
+    # 5. Generate EPUB files for the processed chapters.
+    epub_generator = EPUBGenerator(workspace_root)
+    try:
+        epub_result = epub_generator.generate(
+            s_id,
+            progress_data,
+            chapters_per_volume=chapters_per_volume,
+            ebook_title=ebook_title,
+        )
+        progress_data["last_epub_processing"] = epub_result.to_progress_dict()
+        logger.info(
+            "Generated %d EPUB file(s) for story ID %s.",
+            len(epub_result.generated_epub_files),
+            s_id,
+        )
+    except Exception as e:
+        logger.error(
+            f"Failed to generate EPUB files for story ID {s_id}: {e}"
+        )
 
     # 6. Save Final Progress
     logger.info("Saving final progress status...")
