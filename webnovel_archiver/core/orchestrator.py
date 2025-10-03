@@ -6,7 +6,7 @@ from typing import Dict, Any, Optional, Callable, Union # Added Callable and Uni
 import requests # For specific exception types like requests.exceptions.RequestException
 
 from webnovel_archiver.utils.logger import get_logger # Import logger
-from .fetchers.royalroad_fetcher import RoyalRoadFetcher
+from .fetchers.fetcher_factory import get_fetcher_for_url, UnsupportedSourceError
 from .builders.epub_generator import EPUBGenerator # Added EPUBGenerator import
 # Assuming StoryMetadata and ChapterInfo will be used from base_fetcher if needed directly
 # from .fetchers.base_fetcher import StoryMetadata, ChapterInfo
@@ -61,7 +61,12 @@ def archive_story( # Removed DEFAULT_WORKSPACE_ROOT default for workspace_root
     # and to acknowledge the parameter.
 
     # 1. Fetcher Initialization
-    fetcher = RoyalRoadFetcher() # Later, select based on URL or config.
+    try:
+        fetcher = get_fetcher_for_url(story_url)
+    except UnsupportedSourceError as e:
+        logger.error(str(e))
+        _call_progress_callback({"status": "error", "message": str(e)})
+        return None
 
     # 2. Metadata Fetching
     _call_progress_callback({"status": "info", "message": "Fetching story metadata..."})
