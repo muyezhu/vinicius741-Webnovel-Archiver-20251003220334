@@ -5,11 +5,10 @@ import copy # Added for deepcopy
 from typing import Dict, Any, Optional, Callable, Union # Added Callable and Union
 import requests # For specific exception types like requests.exceptions.RequestException
 
-from webnovel_archiver.utils.logger import get_logger # Import logger
-from .fetchers.royalroad_fetcher import RoyalRoadFetcher
-from .builders.epub_generator import EPUBGenerator # Added EPUBGenerator import
-# Assuming StoryMetadata and ChapterInfo will be used from base_fetcher if needed directly
-# from .fetchers.base_fetcher import StoryMetadata, ChapterInfo
+from webnovel_archiver.utils.logger import get_logger
+from .fetchers.fetcher_factory import FetcherFactory
+from .exceptions import UnsupportedSourceError
+from .builders.epub_generator import EPUBGenerator
 from .storage.progress_manager import (
     generate_story_id,
     load_progress,
@@ -61,7 +60,14 @@ def archive_story( # Removed DEFAULT_WORKSPACE_ROOT default for workspace_root
     # and to acknowledge the parameter.
 
     # 1. Fetcher Initialization
-    fetcher = RoyalRoadFetcher() # Later, select based on URL or config.
+    try:
+        fetcher = FetcherFactory.get_fetcher(story_url)
+        logger.info(f"Using fetcher: {fetcher.__class__.__name__}")
+        _call_progress_callback({"status": "info", "message": f"Using fetcher: {fetcher.__class__.__name__}"})
+    except UnsupportedSourceError as e:
+        logger.error(f"Unsupported source for URL: {story_url}. Error: {e}")
+        _call_progress_callback({"status": "error", "message": str(e)})
+        return None
 
     # 2. Metadata Fetching
     _call_progress_callback({"status": "info", "message": "Fetching story metadata..."})

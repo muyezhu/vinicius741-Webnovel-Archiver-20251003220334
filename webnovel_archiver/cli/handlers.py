@@ -181,24 +181,32 @@ def cloud_backup_handler(
         return
 
     # Use context properties from here
-    sync_service = context.sync_service # Already initialized and validated
+    sync_service = context.sync_service
     workspace_root = context.workspace_root
-    # archival_status_dir = context.archival_status_dir # Used by context internally for story_ids
-    # ebooks_base_dir = context.ebooks_base_dir # Used by context internally
     story_ids_to_process = context.story_ids_to_process
-    cloud_base_folder_id = context.cloud_base_folder_id
-    base_backup_folder_name = context.base_backup_folder_name # For messaging
 
-    if not story_ids_to_process and not context.story_id_option : # No specific story and none found
-        click.echo("No stories found to back up.")
-        # Check for HTML report upload even if no stories are processed
-        # This part is moved to the end of the function to run regardless of story processing outcome.
-    elif not story_ids_to_process and context.story_id_option:
-        # This case implies story_id_option was given, but it was invalid and error was already printed by context.
-        # No further message needed here, as context.is_valid() would have caught it or _prepare_story_ids_to_process added error.
-        pass # Error already handled by context reporting
+    # Determine if there's any work to do before ensuring cloud folder
+    report_path = os.path.join(workspace_root, "reports", "archive_report.html")
+    is_report_present = os.path.exists(report_path)
+
+    if not story_ids_to_process:
+        if not is_report_present:
+            click.echo("No stories found to back up and no report to upload.")
+            return
+        else:
+            click.echo("No stories to back up, but found an HTML report to upload.")
     else:
         click.echo(f"Found {len(story_ids_to_process)} stories to potentially back up: {', '.join(story_ids_to_process)}")
+
+    # Now that we know there's work, ensure the base folder exists.
+    if not context.ensure_cloud_base_folder():
+        click.echo(click.style(f"Error: Could not ensure base cloud folder '{context.base_backup_folder_name}' exists. Aborting.", fg="red"), err=True)
+        # Log messages are already in the context's error messages
+        return
+
+    # These properties are now set after ensuring the folder exists
+    cloud_base_folder_id = context.cloud_base_folder_id
+    base_backup_folder_name = context.base_backup_folder_name
 
 
     processed_stories_count = 0

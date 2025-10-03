@@ -11,7 +11,8 @@ from click.testing import CliRunner
 from webnovel_archiver.cli.main import archiver
 # Import progress manager functions to help setup test data
 import webnovel_archiver.core.storage.progress_manager as pm
-from webnovel_archiver.core.config_manager import WORKSPACE_ARCHIVAL_STATUS_DIR, WORKSPACE_EBOOKS_DIR, ConfigManager, DEFAULT_WORKSPACE_PATH
+from webnovel_archiver.core.path_manager import PathManager
+from webnovel_archiver.core.config_manager import ConfigManager
 
 # --- Constants for test setup ---
 TEST_WORKSPACE_ROOT = "_test_integration_workspace"
@@ -26,8 +27,8 @@ class TestCliCloudBackup(unittest.TestCase):
         # Ensure a clean test workspace
         if os.path.exists(TEST_WORKSPACE_ROOT):
             shutil.rmtree(TEST_WORKSPACE_ROOT)
-        os.makedirs(os.path.join(TEST_WORKSPACE_ROOT, WORKSPACE_ARCHIVAL_STATUS_DIR, TEST_STORY_ID), exist_ok=True)
-        os.makedirs(os.path.join(TEST_WORKSPACE_ROOT, WORKSPACE_EBOOKS_DIR, TEST_STORY_ID), exist_ok=True)
+        os.makedirs(os.path.join(TEST_WORKSPACE_ROOT, PathManager.ARCHIVAL_STATUS_DIR_NAME, TEST_STORY_ID), exist_ok=True)
+        os.makedirs(os.path.join(TEST_WORKSPACE_ROOT, PathManager.EBOOKS_DIR_NAME, TEST_STORY_ID), exist_ok=True)
 
         # Create dummy credentials and token files for GDriveSync to find
         # GDriveSync itself will be mocked, but its constructor might check for these paths.
@@ -66,7 +67,7 @@ class TestCliCloudBackup(unittest.TestCase):
             epub_name = epub_info.get('name', f"{story_id}_vol_{i+1}.epub")
             epub_content = epub_info.get('content', f"dummy epub content for {epub_name}")
 
-            epub_local_dir = os.path.join(TEST_WORKSPACE_ROOT, WORKSPACE_EBOOKS_DIR, story_id)
+            epub_local_dir = os.path.join(TEST_WORKSPACE_ROOT, PathManager.EBOOKS_DIR_NAME, story_id)
             epub_local_path = os.path.join(epub_local_dir, epub_name)
             with open(epub_local_path, 'w') as f:
                 f.write(epub_content)
@@ -77,8 +78,8 @@ class TestCliCloudBackup(unittest.TestCase):
         pm.save_progress(story_id, progress_data, workspace_root=TEST_WORKSPACE_ROOT)
         return pm.get_progress_filepath(story_id, workspace_root=TEST_WORKSPACE_ROOT)
 
-    @patch('webnovel_archiver.cli.handlers.GDriveSync') # Patch GDriveSync where it's used by the handler
-    @patch('webnovel_archiver.cli.handlers.ConfigManager') # Patch ConfigManager where it's used by the handler
+    @patch('webnovel_archiver.cli.contexts.GDriveSync')
+    @patch('webnovel_archiver.cli.contexts.ConfigManager')
     def test_cloud_backup_single_story_success(self, mock_handler_config_manager, mock_handler_gdrive_sync):
         # Setup mocks
         mock_handler_config_manager.return_value = self.mock_config_manager
@@ -96,7 +97,7 @@ class TestCliCloudBackup(unittest.TestCase):
         # Create dummy files
         epub_files_setup = [{'name': 'test_story_123_vol_1.epub'}]
         progress_file_local_path = self._create_dummy_progress_file(TEST_STORY_ID, epub_files_info=epub_files_setup)
-        epub_local_path = os.path.join(TEST_WORKSPACE_ROOT, WORKSPACE_EBOOKS_DIR, TEST_STORY_ID, 'test_story_123_vol_1.epub')
+        epub_local_path = os.path.join(TEST_WORKSPACE_ROOT, PathManager.EBOOKS_DIR_NAME, TEST_STORY_ID, 'test_story_123_vol_1.epub')
 
         # Run CLI command
         result = self.runner.invoke(archiver, [
@@ -143,8 +144,8 @@ class TestCliCloudBackup(unittest.TestCase):
         self.assertEqual(epub_backup_info['cloud_file_id'], 'gdrive_epub_id_1')
 
 
-    @patch('webnovel_archiver.cli.handlers.GDriveSync')
-    @patch('webnovel_archiver.cli.handlers.ConfigManager')
+    @patch('webnovel_archiver.cli.contexts.GDriveSync')
+    @patch('webnovel_archiver.cli.contexts.ConfigManager')
     def test_cloud_backup_skip_if_remote_not_older(self, mock_handler_config_manager, mock_handler_gdrive_sync):
         mock_handler_config_manager.return_value = self.mock_config_manager
         mock_handler_gdrive_sync.return_value = self.mock_gdrive_sync_instance
@@ -178,8 +179,8 @@ class TestCliCloudBackup(unittest.TestCase):
             self.assertEqual(file_backup_info['status'], 'skipped_up_to_date')
             self.assertIn('cloud_file_id', file_backup_info) # Should still record the ID
 
-    @patch('webnovel_archiver.cli.handlers.GDriveSync')
-    @patch('webnovel_archiver.cli.handlers.ConfigManager')
+    @patch('webnovel_archiver.cli.contexts.GDriveSync')
+    @patch('webnovel_archiver.cli.contexts.ConfigManager')
     def test_cloud_backup_force_full_upload(self, mock_handler_config_manager, mock_handler_gdrive_sync):
         mock_handler_config_manager.return_value = self.mock_config_manager
         mock_handler_gdrive_sync.return_value = self.mock_gdrive_sync_instance
@@ -200,7 +201,7 @@ class TestCliCloudBackup(unittest.TestCase):
 
         self._create_dummy_progress_file(TEST_STORY_ID, epub_files_info=[{'name': 'test_story_123_vol_1.epub'}])
         progress_file_local_path = pm.get_progress_filepath(TEST_STORY_ID, workspace_root=TEST_WORKSPACE_ROOT)
-        epub_local_path = os.path.join(TEST_WORKSPACE_ROOT, WORKSPACE_EBOOKS_DIR, TEST_STORY_ID, 'test_story_123_vol_1.epub')
+        epub_local_path = os.path.join(TEST_WORKSPACE_ROOT, PathManager.EBOOKS_DIR_NAME, TEST_STORY_ID, 'test_story_123_vol_1.epub')
 
 
         result = self.runner.invoke(archiver, [
@@ -227,8 +228,8 @@ class TestCliCloudBackup(unittest.TestCase):
         for file_backup_info in backup_status['backed_up_files']:
             self.assertEqual(file_backup_info['status'], 'uploaded')
 
-    @patch('webnovel_archiver.cli.handlers.GDriveSync')
-    @patch('webnovel_archiver.cli.handlers.ConfigManager')
+    @patch('webnovel_archiver.cli.contexts.GDriveSync')
+    @patch('webnovel_archiver.cli.contexts.ConfigManager')
     def test_cloud_backup_all_stories(self, mock_handler_config_manager, mock_handler_gdrive_sync):
         mock_handler_config_manager.return_value = self.mock_config_manager
         mock_handler_gdrive_sync.return_value = self.mock_gdrive_sync_instance
@@ -236,21 +237,25 @@ class TestCliCloudBackup(unittest.TestCase):
         # Setup for two stories
         story_id_1 = "story_alpha"
         story_id_2 = "story_beta"
-        os.makedirs(os.path.join(TEST_WORKSPACE_ROOT, WORKSPACE_ARCHIVAL_STATUS_DIR, story_id_1), exist_ok=True)
-        os.makedirs(os.path.join(TEST_WORKSPACE_ROOT, WORKSPACE_EBOOKS_DIR, story_id_1), exist_ok=True)
-        os.makedirs(os.path.join(TEST_WORKSPACE_ROOT, WORKSPACE_ARCHIVAL_STATUS_DIR, story_id_2), exist_ok=True)
-        os.makedirs(os.path.join(TEST_WORKSPACE_ROOT, WORKSPACE_EBOOKS_DIR, story_id_2), exist_ok=True)
+        os.makedirs(os.path.join(TEST_WORKSPACE_ROOT, PathManager.ARCHIVAL_STATUS_DIR_NAME, story_id_1), exist_ok=True)
+        os.makedirs(os.path.join(TEST_WORKSPACE_ROOT, PathManager.EBOOKS_DIR_NAME, story_id_1), exist_ok=True)
+        os.makedirs(os.path.join(TEST_WORKSPACE_ROOT, PathManager.ARCHIVAL_STATUS_DIR_NAME, story_id_2), exist_ok=True)
+        os.makedirs(os.path.join(TEST_WORKSPACE_ROOT, PathManager.EBOOKS_DIR_NAME, story_id_2), exist_ok=True)
 
         self._create_dummy_progress_file(story_id_1, epub_files_info=[{'name': 's1.epub'}])
         self._create_dummy_progress_file(story_id_2, epub_files_info=[{'name': 's2.epub'}])
 
         # Mock GDrive behavior
-        self.mock_gdrive_sync_instance.create_folder_if_not_exists.side_effect = [
-            'base_folder_all', # For "Webnovel Archiver Backups"
-            'story_alpha_folder', # For story_alpha
-            'base_folder_all', # For "Webnovel Archiver Backups" (called again for story_beta)
-            'story_beta_folder'  # For story_beta
-        ]
+        def mock_create_folder(folder_name, parent_folder_id=None):
+            if folder_name == 'Webnovel Archiver Backups':
+                return 'base_folder_all'
+            if folder_name == 'story_alpha':
+                return 'story_alpha_folder'
+            if folder_name == 'story_beta':
+                return 'story_beta_folder'
+            return 'unknown_folder_id'
+
+        self.mock_gdrive_sync_instance.create_folder_if_not_exists.side_effect = mock_create_folder
         self.mock_gdrive_sync_instance.get_file_metadata.return_value = None # All files are new
         self.mock_gdrive_sync_instance.upload_file.return_value = {'id': 'mock_id', 'name': 'uploaded_file', 'modifiedTime': 'ts_all'}
 
@@ -279,14 +284,14 @@ class TestCliCloudBackup(unittest.TestCase):
         for f_info in backup_status2['backed_up_files']: self.assertEqual(f_info['status'], 'uploaded')
 
 
-    @patch('webnovel_archiver.cli.handlers.GDriveSync')
-    @patch('webnovel_archiver.cli.handlers.ConfigManager')
+    @patch('webnovel_archiver.cli.contexts.GDriveSync')
+    @patch('webnovel_archiver.cli.contexts.ConfigManager')
     def test_cloud_backup_no_stories_found(self, mock_handler_config_manager, mock_handler_gdrive_sync):
         mock_handler_config_manager.return_value = self.mock_config_manager
         mock_handler_gdrive_sync.return_value = self.mock_gdrive_sync_instance
 
         # Ensure the archival status directory is empty or doesn't exist for any story
-        shutil.rmtree(os.path.join(TEST_WORKSPACE_ROOT, WORKSPACE_ARCHIVAL_STATUS_DIR, TEST_STORY_ID)) # remove the default one
+        shutil.rmtree(os.path.join(TEST_WORKSPACE_ROOT, PathManager.ARCHIVAL_STATUS_DIR_NAME, TEST_STORY_ID)) # remove the default one
 
         result = self.runner.invoke(archiver, [
             'cloud-backup',
@@ -298,8 +303,8 @@ class TestCliCloudBackup(unittest.TestCase):
         self.mock_gdrive_sync_instance.create_folder_if_not_exists.assert_not_called()
 
 
-    @patch('webnovel_archiver.cli.handlers.GDriveSync')
-    @patch('webnovel_archiver.cli.handlers.ConfigManager')
+    @patch('webnovel_archiver.cli.contexts.GDriveSync')
+    @patch('webnovel_archiver.cli.contexts.ConfigManager')
     def test_cloud_backup_gdrive_connection_error(self, mock_handler_config_manager, mock_handler_gdrive_sync):
         mock_handler_config_manager.return_value = self.mock_config_manager
         # Simulate GDriveSync constructor raising ConnectionError

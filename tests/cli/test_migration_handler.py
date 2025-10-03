@@ -7,15 +7,13 @@ from unittest.mock import patch, MagicMock, call # Added call for checking multi
 
 from webnovel_archiver.cli.handlers import migration_handler
 import webnovel_archiver.core.storage.progress_manager as pm
+from webnovel_archiver.core.path_manager import PathManager
 from webnovel_archiver.core.storage.progress_manager import (
-    DEFAULT_WORKSPACE_ROOT,
-    ARCHIVAL_STATUS_DIR,
-    EBOOKS_DIR,
     PROGRESS_FILE_VERSION # For verifying progress file structure if needed
 )
 
 # Define a specific test workspace to avoid conflicts
-TEST_MIGRATION_WORKSPACE = os.path.join(DEFAULT_WORKSPACE_ROOT, "test_migration_workspace_cli_handler")
+TEST_MIGRATION_WORKSPACE = "test_migration_workspace_cli_handler"
 
 class TestMigrationHandler(unittest.TestCase):
     def setUp(self):
@@ -23,20 +21,25 @@ class TestMigrationHandler(unittest.TestCase):
         if os.path.exists(self.test_workspace):
             shutil.rmtree(self.test_workspace)
 
-        self.archival_status_path = os.path.join(self.test_workspace, ARCHIVAL_STATUS_DIR)
-        self.ebooks_path = os.path.join(self.test_workspace, EBOOKS_DIR)
+        self.archival_status_path = os.path.join(self.test_workspace, PathManager.ARCHIVAL_STATUS_DIR_NAME)
+        self.ebooks_path = os.path.join(self.test_workspace, PathManager.EBOOKS_DIR_NAME)
 
         os.makedirs(self.archival_status_path, exist_ok=True)
         os.makedirs(self.ebooks_path, exist_ok=True)
 
         # Patch ConfigManager for all tests in this class
-        self.config_manager_patch = patch('webnovel_archiver.cli.handlers.ConfigManager')
+        self.config_manager_patch = patch('webnovel_archiver.cli.contexts.ConfigManager')
         self.mock_config_manager_constructor = self.config_manager_patch.start()
         self.mock_config_instance = self.mock_config_manager_constructor.return_value
         self.mock_config_instance.get_workspace_path.return_value = self.test_workspace
 
+        # Patch click.style to make assertions on echo easier
+        self.click_style_patch = patch('click.style', side_effect=lambda text, **kwargs: text)
+        self.mock_click_style = self.click_style_patch.start()
+
     def tearDown(self):
         self.config_manager_patch.stop()
+        self.click_style_patch.stop()
         if os.path.exists(self.test_workspace):
             shutil.rmtree(self.test_workspace)
 
@@ -134,23 +137,11 @@ class TestMigrationHandler(unittest.TestCase):
 
     @patch('click.echo')
     def test_migration_non_existent_story_id(self, mock_click_echo):
-        migration_handler(story_id="99999-non-existent", migration_type="royalroad-legacy-id")
-        # Check for specific message indicating it's skipped due to not matching legacy format, or not found
-        # The current handler logic for a specific story_id first checks format, then existence.
-        # If format is "99999-non-existent", it's valid legacy format. So it would proceed to not find it.
-        # Let's refine this to test what happens if it *would* be a valid ID but dir doesn't exist.
-        # The handler currently doesn't explicitly check os.path.exists for a single story_id before trying to process it,
-        # it relies on the os.listdir scan for `story_id=None` or direct processing.
-        # For a single story_id, the loop `for legacy_id in legacy_story_ids_to_process:` will run once.
-        # Then `os.path.isdir(old_dir_path)` will be false.
-
-        # Based on current `migration_handler` logic, if a specific `story_id` is given
-        # that matches the pattern, but its directory doesn't exist, it will attempt the rename,
-        # `os.path.isdir(old_dir_path)` will be false, and it will not count as migrated.
-        mock_click_echo.assert_any_call(f"Processing legacy story ID: 99999-non-existent")
-        # It will then try to check paths like archival_status_base_dir/99999-non-existent which won't exist.
-        # The final message would indicate 0 stories migrated for that specific ID.
-        mock_click_echo.assert_any_call(f"Migration for story ID '99999-non-existent' was not completed or it was not a legacy RoyalRoad ID. Check previous messages.")
+        story_id = "99999-non-existent"
+        migration_handler(story_id=story_id, migration_type="royalroad-legacy-id")
+        
+        expected_error_msg = f"Error: Specified legacy story ID directory '{story_id}' not found in {self.archival_status_path}."
+        mock_click_echo.assert_any_call(expected_error_msg, err=True)
 
 
     @patch('click.echo')
@@ -159,7 +150,12 @@ class TestMigrationHandler(unittest.TestCase):
         migration_handler(story_id="123-to-ignore", migration_type="invalid-type")
 
         self.assertTrue(os.path.isdir(os.path.join(self.archival_status_path, "123-to-ignore")), "Story directory should not be changed.")
-        mock_click_echo.assert_any_call(f"Error: Migration type 'invalid-type' is not supported. Currently, only 'royalroad-legacy-id' is available.", err=True)
+        
+        expected_error_msg = (
+            "Error: Migration type 'invalid-type' is not supported. "
+            "Currently, only 'royalroad-legacy-id' is available."
+        )
+        mock_click_echo.assert_any_call(expected_error_msg, err=True)
 
     @patch('click.echo')
     def test_migration_idempotency(self, mock_click_echo):
@@ -176,20 +172,20 @@ class TestMigrationHandler(unittest.TestCase):
 
         # Call again with the old ID (should find nothing to process with this ID)
         migration_handler(story_id=legacy_id, migration_type="royalroad-legacy-id")
-        # Check that the already migrated story is fine and no "0 stories migrated for this ID" error for the *new* ID.
-        # The second call with `legacy_id` should effectively do nothing as the path is gone.
-        # The output will be "Migration for story ID '333-idem-test' was not completed..."
+        expected_error_msg = f"Error: Specified legacy story ID directory '{legacy_id}' not found in {self.archival_status_path}."
+        mock_click_echo.assert_any_call(expected_error_msg, err=True)
 
         # Call again with story_id=None (scan mode)
         migration_handler(story_id=None, migration_type="royalroad-legacy-id")
         self.assertTrue(os.path.isdir(os.path.join(self.archival_status_path, new_id))) # Still there
-        # Scan should report "No legacy RoyalRoad stories requiring migration were found." or similar if only new format exists.
-        # mock_click_echo.assert_any_call("No legacy RoyalRoad stories requiring directory migration were found.")
+        mock_click_echo.assert_any_call("No legacy stories found matching the criteria for migration.")
+
 
         # Call with the new ID (should be skipped gracefully)
         migration_handler(story_id=new_id, migration_type="royalroad-legacy-id")
-        # This will trigger the "Provided story ID 'royalroad-333' does not match the expected legacy RoyalRoad format"
-        mock_click_echo.assert_any_call(f"Provided story ID '{new_id}' does not match the expected legacy RoyalRoad format (e.g., '12345-some-title'). Skipping.", err=True)
+        expected_warning_msg = (f"Provided story ID '{new_id}' does not match the expected legacy RoyalRoad format "
+                                f"(e.g., '12345-some-title'). Skipping this ID.")
+        mock_click_echo.assert_any_call(expected_warning_msg, err=True)
 
 
     @patch('click.echo')
@@ -214,8 +210,10 @@ class TestMigrationHandler(unittest.TestCase):
 
         # Check for warning message
         mock_click_echo.assert_any_call(f"  Warning: Target directory '{os.path.join(self.archival_status_path, new_id)}' already exists. Skipping rename for this path. Manual check may be required.", err=True)
-        # And the final count should be 0 for this story
-        mock_click_echo.assert_any_call(f"Migration for story ID '{legacy_id}' was not completed or it was not a legacy RoyalRoad ID. Check previous messages.")
+        
+        # Check for the final summary message
+        expected_summary = f"Migration for story ID '{legacy_id}' was not completed. Check previous messages for details (e.g., if it was invalid, not found, or failed during processing)."
+        mock_click_echo.assert_any_call(expected_summary)
 
 
     @patch('click.echo')

@@ -180,8 +180,6 @@ class CloudBackupContext:
 
         self.cloud_base_folder_id: Optional[str] = None
         self.base_backup_folder_name: str = "Webnovel Archiver Backups"
-        if self.sync_service: # Only attempt if sync service is available
-            self._ensure_cloud_base_folder()
 
 
     def _resolve_workspace_root(self) -> str:
@@ -249,10 +247,13 @@ class CloudBackupContext:
             except OSError as e:
                 self.error_messages.append(f"Error listing stories in {self.archival_status_dir}: {e}")
 
-    def _ensure_cloud_base_folder(self) -> None:
+    def ensure_cloud_base_folder(self) -> bool:
         if not self.sync_service:
             self.error_messages.append("Cannot ensure cloud base folder: sync service not available.")
-            return
+            return False
+
+        if self.cloud_base_folder_id: # Already ensured
+            return True
 
         try:
             logger.info(f"Ensuring base cloud backup folder '{self.base_backup_folder_name}' exists...")
@@ -260,16 +261,19 @@ class CloudBackupContext:
             if not folder_id:
                 self.error_messages.append(f"Error: Failed to create or retrieve base cloud folder '{self.base_backup_folder_name}'.")
                 logger.error(f"Failed to create/retrieve base cloud folder '{self.base_backup_folder_name}'.")
+                return False
             else:
                 self.cloud_base_folder_id = folder_id
                 logger.info(f"Base cloud folder '{self.base_backup_folder_name}' ensured (ID: {self.cloud_base_folder_id}).")
+                return True
         except ConnectionError as e:
             self.error_messages.append(f"Error: Connection error while creating base cloud folder '{self.base_backup_folder_name}': {e}.")
             logger.error(f"Connection error creating base cloud folder '{self.base_backup_folder_name}': {e}")
+            return False
         except Exception as e:
             self.error_messages.append(f"Error: Unexpected error while creating base cloud folder '{self.base_backup_folder_name}': {e}.")
             logger.error(f"Unexpected error creating base cloud folder '{self.base_backup_folder_name}': {e}", exc_info=True)
-
+            return False
 
     def is_workspace_valid(self) -> bool:
         """Checks if essential workspace directories exist."""
@@ -305,17 +309,11 @@ class CloudBackupContext:
                 self.error_messages.append("Error: Sync service could not be initialized (unknown reason).")
             return False
 
-        if not self.cloud_base_folder_id:
-            # _ensure_cloud_base_folder should have added an error message.
-            if not any("base cloud folder" in msg for msg in self.error_messages):
-                self.error_messages.append("Error: Cloud base folder ID could not be established.")
-            return False
-
         # If story_id_option was given but resulted in an error (e.g. not found), _prepare_story_ids should have added to errors.
         # If no stories are found (when story_id_option is None), it's a warning, not an error for is_valid.
         # The handler can decide to exit cleanly if story_ids_to_process is empty.
 
-        return not self.error_messages # Valid if no critical errors accumulated
+        return not self.error_messages
 
 
 import re
