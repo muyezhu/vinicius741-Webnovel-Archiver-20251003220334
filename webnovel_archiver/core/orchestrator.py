@@ -1,6 +1,6 @@
 import os
 import datetime
-from typing import Dict, Any
+from typing import Dict, Any, Optional
 import requests # For specific exception types like requests.exceptions.RequestException
 
 from webnovel_archiver.utils.logger import get_logger # Import logger
@@ -15,6 +15,7 @@ from .storage.progress_manager import (
     ARCHIVAL_STATUS_DIR
 )
 from .parsers.html_cleaner import HTMLCleaner
+from .builders.epub_generator import EPUBGenerator
 
 # Define directories for simulated content saving (relative to workspace_root)
 RAW_CONTENT_DIR = "raw_content"
@@ -23,10 +24,25 @@ PROCESSED_CONTENT_DIR = "processed_content"
 # Initialize logger for this module
 logger = get_logger(__name__)
 
-def archive_story(story_url: str, workspace_root: str = DEFAULT_WORKSPACE_ROOT) -> None:
+def archive_story(
+    story_url: str, 
+    workspace_root: str = DEFAULT_WORKSPACE_ROOT,
+    chapters_per_volume: Optional[int] = None,
+    custom_ebook_title: Optional[str] = None,
+    generate_epub: bool = True,
+    force_reprocessing: bool = False
+) -> None:
     """
     Orchestrates the archiving process for a given story URL.
-    Handles fetching, cleaning, saving, and progress management.
+    Handles fetching, cleaning, saving, progress management, and EPUB generation.
+    
+    Args:
+        story_url: URL of the story to archive
+        workspace_root: Root directory for workspace
+        chapters_per_volume: Number of chapters per EPUB volume (None for single volume)
+        custom_ebook_title: Custom title for the EPUB (overrides metadata title)
+        generate_epub: Whether to generate EPUB after processing
+        force_reprocessing: Force reprocessing of all chapters
     """
     logger.info(f"Starting archiving process for: {story_url}")
 
@@ -179,13 +195,42 @@ def archive_story(story_url: str, workspace_root: str = DEFAULT_WORKSPACE_ROOT) 
     # where you only add new or update existing.
     progress_data["downloaded_chapters"] = current_run_processed_chapters
 
-    # 6. Save Final Progress
-    logger.info("Saving final progress status...")
+    # 6. Save Progress (before EPUB generation)
+    logger.info("Saving progress status...")
     try:
         save_progress(s_id, progress_data, workspace_root)
         logger.info(f"Progress saved to {os.path.join(workspace_root, ARCHIVAL_STATUS_DIR, s_id, 'progress_status.json')}")
     except Exception as e:
         logger.error(f"Error saving progress for story ID {s_id}: {e}")
+        
+    # 7. Generate EPUB if requested and chapters were processed
+    if generate_epub and current_run_processed_chapters:
+        logger.info("Starting EPUB generation...")
+        try:
+            epub_generator = EPUBGenerator(workspace_root=workspace_root)
+            generated_epubs = epub_generator.generate_epub(
+                story_id=s_id,
+                chapters_per_volume=chapters_per_volume,
+                custom_title=custom_ebook_title,
+                force_regenerate=force_reprocessing
+            )
+            
+            if generated_epubs:
+                logger.info(f"Successfully generated {len(generated_epubs)} EPUB file(s): {', '.join(generated_epubs)}")
+                
+                # Save updated progress with EPUB info
+                # The epub_generator already updates and saves progress, but we'll reload to ensure consistency
+                progress_data = load_progress(s_id, workspace_root)
+            else:
+                logger.warning("No EPUB files were generated")
+                
+        except Exception as e:
+            logger.error(f"Error during EPUB generation: {e}")
+            # Continue - EPUB generation failure shouldn't fail the entire archive process
+    elif generate_epub and not current_run_processed_chapters:
+        logger.warning("No chapters were successfully processed, skipping EPUB generation")
+    elif not generate_epub:
+        logger.info("EPUB generation skipped as per configuration")
 
     logger.info(f"Archiving process completed for story ID: {s_id}")
 
@@ -209,7 +254,8 @@ if __name__ == '__main__':
     logger.info(f"--- Running Orchestrator Test for: {test_story_url} ---")
     logger.info(f"--- Workspace: {test_workspace} ---")
 
-    archive_story(test_story_url, workspace_root=test_workspace)
+    # Test with EPUB generation enabled
+    archive_story(test_story_url, workspace_root=test_workspace, generate_epub=True, chapters_per_volume=2)
 
     logger.info(f"--- Orchestrator Test Run Finished ---")
 
@@ -217,6 +263,7 @@ if __name__ == '__main__':
     progress_file_path = os.path.join(test_workspace, ARCHIVAL_STATUS_DIR, story_id_for_run, "progress_status.json")
     raw_dir_path = os.path.join(test_workspace, RAW_CONTENT_DIR, story_id_for_run)
     processed_dir_path = os.path.join(test_workspace, PROCESSED_CONTENT_DIR, story_id_for_run)
+    ebooks_dir_path = os.path.join(test_workspace, "ebooks", story_id_for_run)
 
     if os.path.exists(progress_file_path):
         logger.info(f"SUCCESS: Progress file found at {progress_file_path}")
@@ -241,6 +288,18 @@ if __name__ == '__main__':
     else: logger.error(f"FAILURE: Raw content directory NOT found or is empty: {raw_dir_path}")
     if os.path.exists(processed_dir_path) and os.listdir(processed_dir_path): logger.info(f"SUCCESS: Processed content directory found and is not empty: {processed_dir_path}")
     else: logger.error(f"FAILURE: Processed content directory NOT found or is empty: {processed_dir_path}")
+    
+    # Check for EPUB files
+    if os.path.exists(ebooks_dir_path) and os.listdir(ebooks_dir_path):
+        epub_files = [f for f in os.listdir(ebooks_dir_path) if f.endswith('.epub')]
+        logger.info(f"SUCCESS: Ebooks directory found with {len(epub_files)} EPUB file(s): {epub_files}")
+        
+        # Check if EPUB info is in progress data
+        if loaded_p_data and loaded_p_data.get('last_epub_processing'):
+            epub_info = loaded_p_data['last_epub_processing']
+            logger.info(f"SUCCESS: EPUB processing info found in progress data: {epub_info}")
+    else:
+        logger.error(f"FAILURE: Ebooks directory NOT found or is empty: {ebooks_dir_path}")
 
     logger.info(f"--- Cleaning up Test Environment: Removing workspace '{test_workspace}' ---")
     if os.path.exists(test_workspace):
